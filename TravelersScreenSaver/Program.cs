@@ -8,6 +8,8 @@ namespace Travelers
         [STAThread]
         static void Main(string[] args)
         {
+            //args = new[] { "/s" };
+
             // No arguents means show the settings screen.
             if (args == null || args.Length == 0)
             {
@@ -50,18 +52,68 @@ namespace Travelers
                 return;
             }
 
-            // /p <hwnd> means to preview the screensaver as a child window of <hwnd>.
-            // No preview support yet.
-            if (args != null && args.Length > 1 && args[0].Trim().ToLower() == "/p")
-            {
-                var hwndString = args[1];
-                return;
-            }
-
             // /s means to run the screen saver.
             if (args != null && args.Length > 0 && args[0].Trim().ToLower() == "/s")
             {
-                using (var game = new TravelersScreenSaver())
+                System.IO.Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
+
+                // Check if this is a child process assigned to a specific monitor index
+                int? assignedMonitorIndex = null;
+
+                foreach (var arg in args)
+                {
+                    if (arg.Trim().ToLower().StartsWith("/monitor:"))
+                    {
+                        if (int.TryParse(arg.Substring(9), out int idx))
+                        {
+                            assignedMonitorIndex = idx;
+                        }
+                    }
+                }
+
+                bool useMultipleMonitors = AppSettings.GetBooleanSetting(AppSettings.UseMultipleMonitorsSetting)
+                                           && System.Windows.Forms.Screen.AllScreens.Length > 1;
+
+                // If multi-monitor is enabled and we haven't assigned a monitor yet, act as coordinator
+                if (useMultipleMonitors && assignedMonitorIndex == null)
+                {
+                    var childProcesses = new System.Collections.Generic.List<Process>();
+                    string exePath = Process.GetCurrentProcess().MainModule.FileName;
+
+                    for (int i = 0; i < System.Windows.Forms.Screen.AllScreens.Length; i++)
+                    {
+                        var startInfo = new ProcessStartInfo(exePath, $"/s /monitor:{i}")
+                        {
+                            UseShellExecute = false
+                        };
+                        childProcesses.Add(Process.Start(startInfo));
+                    }
+
+                    // Wait until ANY monitor detects mouse/keyboard input and exits
+                    while (childProcesses.Count > 0)
+                    {
+                        foreach (var proc in childProcesses)
+                        {
+                            if (proc.HasExited)
+                            {
+                                // Kill all other monitor windows immediately so every screen wakes up together
+                                foreach (var other in childProcesses)
+                                {
+                                    if (!other.HasExited)
+                                    {
+                                        try { other.Kill(); } catch { }
+                                    }
+                                }
+                                return;
+                            }
+                        }
+                        System.Threading.Thread.Sleep(50);
+                    }
+                    return;
+                }
+
+                // Single-monitor mode OR assigned child monitor process
+                using (var game = new TravelersScreenSaver(assignedMonitorIndex))
                 {
                     game.Run();
                 }

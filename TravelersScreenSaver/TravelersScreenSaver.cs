@@ -5,9 +5,13 @@ using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 
 namespace Travelers
+// Colors:  S2 E4 12:10
 {
     internal class TravelersScreenSaver : Game
     {
+        private double _StartupGraceSeconds = 0.5;
+        private HashSet<Keys> _InitialKeysHeld;
+
         internal const int AlphabetItemWidth = 67;
         internal const int AlphabetItemHeight = 83;
         internal const int AlphabetCharacterCount = 26;
@@ -36,10 +40,12 @@ namespace Travelers
         private IList<SpriteItem> _SpriteItems = new List<SpriteItem>();
         private Stage _Stage;
         private DateTime _NextCascade;
+        private const int _MultiMonitorMouseMoveExitThreshold = 5;
         private int _MouseXExitThreshold;
         private int _MouseYExitThreshold;
         private int _LastMouseX;
         private int _LastMouseY;
+        private bool _HasLastMousePosition;
 
         // TODO:  Most of the following stuff really should be in wrapped objects...but I'm too lazy to do that right now.
         private DateTime _LastAlphaUpdate;
@@ -58,85 +64,37 @@ namespace Travelers
         private bool _UseMultipleMonitors;
         private System.Windows.Forms.Screen _PrimaryScreen;
         private System.Windows.Forms.Screen _SelectedScreen;
+        private System.Drawing.Rectangle _VirtualScreenBounds;
         private int _HeightOffsetFromMultipleMonitorNegativeBounds;
 
-        public TravelersScreenSaver()
+        public TravelersScreenSaver(int? overrideMonitorIndex = null)
         {
-            var point = new Point(0, 0);
-            
-            _UseMultipleMonitors = AppSettings.GetBooleanSetting(AppSettings.UseMultipleMonitorsSetting) && System.Windows.Forms.Screen.AllScreens.Length > 1;
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            _PrimaryScreen = System.Windows.Forms.Screen.PrimaryScreen;
 
-            foreach (var screen in System.Windows.Forms.Screen.AllScreens)
+            // 1. Pick the exact screen for this window
+            if (overrideMonitorIndex.HasValue && overrideMonitorIndex.Value < screens.Length)
             {
-                if (screen.Primary)
-                {
-                    _PrimaryScreen = screen;
-                    break;
-                }
-            }
-
-            if (_UseMultipleMonitors)
-            {
-                foreach (var screen in System.Windows.Forms.Screen.AllScreens)
-                {
-                    _ScreenWidth += screen.Bounds.Width;
-
-                    if (screen.Bounds.Height > _ScreenHeight)
-                    {
-                        _ScreenHeight = screen.Bounds.Height;
-                    }
-
-                    if (screen.WorkingArea.Y < point.Y)
-                    {
-                        var isNegative = screen.WorkingArea.Y < 0;
-
-                        point.Y = (int)Math.Ceiling((double)Math.Abs(screen.WorkingArea.Y) / AlphabetItemHeight) * AlphabetItemHeight;
-
-                        if (isNegative)
-                        {
-                            point.Y = -point.Y;
-                        }
-                    }
-                }
+                _SelectedScreen = screens[overrideMonitorIndex.Value];
             }
             else
             {
-                var monitor = AppSettings.GetIntSetting(AppSettings.MonitorSetting);
-                var selectedScreen = System.Windows.Forms.Screen.AllScreens[0];
-
-                if (monitor == 0)
+                var monitorSetting = AppSettings.GetIntSetting(AppSettings.MonitorSetting);
+                if (monitorSetting > 0 && (monitorSetting - 1) < screens.Length)
                 {
-                    selectedScreen = _PrimaryScreen;
-                    point.X = selectedScreen.WorkingArea.X;
-                    point.Y = selectedScreen.WorkingArea.Y;
+                    _SelectedScreen = screens[monitorSetting - 1];
                 }
                 else
                 {
-                    if ((monitor - 1) < System.Windows.Forms.Screen.AllScreens.Length)
-                    {
-                        selectedScreen = System.Windows.Forms.Screen.AllScreens[monitor - 1];
-                        point.X = selectedScreen.WorkingArea.X;
-                        point.Y = selectedScreen.WorkingArea.Y;
-                    }
-                }
-
-                _SelectedScreen = selectedScreen;
-                _ScreenWidth = selectedScreen.Bounds.Width;
-                _ScreenHeight = selectedScreen.Bounds.Height;
-
-                var isNegative = selectedScreen.WorkingArea.Y < 0;
-
-                point.Y = (int)Math.Ceiling((double)Math.Abs(selectedScreen.WorkingArea.Y) / AlphabetItemHeight) * AlphabetItemHeight;
-
-                if (isNegative)
-                {
-                    point.Y = -point.Y;
+                    _SelectedScreen = _PrimaryScreen;
                 }
             }
 
-            _ScreenHeight += Math.Abs(point.Y);
-            _HeightOffsetFromMultipleMonitorNegativeBounds = Math.Abs(point.Y);
+            // 2. Use Bounds (full monitor including taskbar), NOT WorkingArea
+            _ScreenWidth = _SelectedScreen.Bounds.Width;
+            _ScreenHeight = _SelectedScreen.Bounds.Height;
 
+            // 3. Standard single-monitor 10% mouse exit threshold
             _MouseXExitThreshold = (_ScreenWidth / 100) * 10;
             _MouseYExitThreshold = (_ScreenHeight / 100) * 10;
 
@@ -146,10 +104,11 @@ namespace Travelers
             _Graphics.HardwareModeSwitch = false;
             _Graphics.GraphicsProfile = GraphicsProfile.HiDef;
 
-            Window.Position = point;
             Window.IsBorderless = true;
-
             _Graphics.ApplyChanges();
+
+            // 4. Set Window.Position AFTER ApplyChanges() so negative X/Y coordinates stick
+            Window.Position = new Point(_SelectedScreen.Bounds.X, _SelectedScreen.Bounds.Y);
 
             Content.RootDirectory = "Content";
         }
@@ -169,62 +128,86 @@ namespace Travelers
             _TitleFont = Content.Load<SpriteFont>("TitleFont");
             _MainFont = Content.Load<SpriteFont>("MainFont");
 
-            // TODO:  Might need to adjust the scale depending on screen size.
-            _WelcomeTextScale = 2.0f;
-            _TravelerTextScale = 1.0f;
-
-            _WelcomeTextUnscaledSize = _TitleFont.MeasureString(_WelcomeText);
-            _TravelerTextUnscaledSize = _MainFont.MeasureString(_TravelerText);
-            _WelcomeTextScaledSize = _WelcomeTextUnscaledSize * _WelcomeTextScale;
-            _TravelerTextScaledSize = _TravelerTextUnscaledSize * _TravelerTextScale;
-
-            // Only display this on the primary monitor.
-            System.Windows.Forms.Screen primaryScreen = System.Windows.Forms.Screen.AllScreens[0];
-
-            foreach (var screen in System.Windows.Forms.Screen.AllScreens)
-            {
-                if (screen.Primary)
-                {
-                    primaryScreen = screen;
-                    break;
-                }
-            }
-
-            var screenWidth = _UseMultipleMonitors ? _PrimaryScreen.Bounds.Width : _SelectedScreen.Bounds.Width;
-            var screenHeight = _UseMultipleMonitors ? _PrimaryScreen.Bounds.Height : _SelectedScreen.Bounds.Height;
-
-            _WelcomeTextPosition = new Vector2((screenWidth - _WelcomeTextScaledSize.X) / 2, (screenHeight - _WelcomeTextScaledSize.Y) / 2);
-            _TravelerTextPosition = new Vector2(screenWidth - _TravelerTextScaledSize.X - 5, screenHeight -_TravelerTextScaledSize.Y - 5);
-
-            // If we are using multiple monitors, we had to adjust the screen height for negative y positions on other screens (potentially).
-            // Add in that value for when we are drawing on the main monitor to get the correct centering.
-            if (_UseMultipleMonitors)
-            {
-                _WelcomeTextPosition.Y += _HeightOffsetFromMultipleMonitorNegativeBounds;
-                _TravelerTextPosition.Y += _HeightOffsetFromMultipleMonitorNegativeBounds;
-            }
-
             SetSprites();
-            _Stage = Stage.Title;
+
+            if (_SelectedScreen.Primary)
+            {
+                // TODO: Might need to adjust the scale depending on screen size.
+                _WelcomeTextScale = 2.0f;
+                _TravelerTextScale = 1.0f;
+
+                _WelcomeTextUnscaledSize = _TitleFont.MeasureString(_WelcomeText);
+                _TravelerTextUnscaledSize = _MainFont.MeasureString(_TravelerText);
+                _WelcomeTextScaledSize = _WelcomeTextUnscaledSize * _WelcomeTextScale;
+                _TravelerTextScaledSize = _TravelerTextUnscaledSize * _TravelerTextScale;
+
+                _WelcomeTextPosition = new Vector2(
+                    (_ScreenWidth - _WelcomeTextScaledSize.X) / 2,
+                    (_ScreenHeight - _WelcomeTextScaledSize.Y) / 2);
+                _TravelerTextPosition = new Vector2(
+                    _ScreenWidth - _TravelerTextScaledSize.X - 5,
+                    _ScreenHeight - _TravelerTextScaledSize.Y - 5);
+
+                _Stage = Stage.Title;
+            }
+            else
+            {
+                // Secondary monitors skip the title fade and start directly in the alphabet stage
+                _NextCascade = DateTime.Now.AddMilliseconds(Random.Next(_MinimumCascadeTime, _MaximumCascadeTime));
+                _Stage = Stage.Alphabet;
+            }
         }
 
         protected override void Update(GameTime gameTime)
         {
             var mouseState = Mouse.GetState(Window);
+            var keyboardState = Keyboard.GetState();
 
-            if (_LastMouseX > 0 && _LastMouseY > 0 && ((Math.Abs(mouseState.X - _LastMouseX) > _MouseXExitThreshold) || (Math.Abs(mouseState.Y - _LastMouseY) > _MouseYExitThreshold)))
+            // Record any keys already held down when launching (e.g. Enter from CMD or F5 in VS)
+            if (_InitialKeysHeld == null)
             {
-                Exit();
+                _InitialKeysHeld = new HashSet<Keys>(keyboardState.GetPressedKeys());
             }
 
-            // Screensavers turn off on any keypress.
-            if (Keyboard.GetState().GetPressedKeyCount() > 0)
+            // Wait briefly for the borderless/multi-monitor window to finish positioning before arming exit triggers
+            if (_StartupGraceSeconds > 0)
             {
-                Exit();
+                _StartupGraceSeconds -= gameTime.ElapsedGameTime.TotalSeconds;
+                _LastMouseX = mouseState.X;
+                _LastMouseY = mouseState.Y;
+                _HasLastMousePosition = true;
             }
+            else
+            {
+                // In multi-monitor mode, use a small fixed movement threshold. A percentage
+                // of the combined desktop becomes enormous on wide monitor arrangements.
+                if ((_HasLastMousePosition &&
+                    (Math.Abs(mouseState.X - _LastMouseX) > _MouseXExitThreshold ||
+                     Math.Abs(mouseState.Y - _LastMouseY) > _MouseYExitThreshold)) ||
+                    mouseState.LeftButton == ButtonState.Pressed ||
+                    mouseState.RightButton == ButtonState.Pressed ||
+                    mouseState.MiddleButton == ButtonState.Pressed)
+                {
+                    Exit();
+                }
 
-            _LastMouseX = mouseState.X;
-            _LastMouseY = mouseState.Y;
+                // Screensavers turn off on any newly pressed key.
+                foreach (var key in keyboardState.GetPressedKeys())
+                {
+                    if (!_InitialKeysHeld.Contains(key))
+                    {
+                        Exit();
+                        break;
+                    }
+                }
+
+                // Clear released keys from _InitialKeysHeld so pressing them again later WILL exit
+                _InitialKeysHeld.IntersectWith(keyboardState.GetPressedKeys());
+
+                _LastMouseX = mouseState.X;
+                _LastMouseY = mouseState.Y;
+                _HasLastMousePosition = true;
+            }
 
             switch (_Stage)
             {
