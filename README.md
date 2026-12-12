@@ -2,7 +2,7 @@ This is a simple screensaver inspired by the Travelers TV Series.
 
 The font was found here:  https://www.therpf.com/forums/threads/travelers-font.299039/.
 
-You may need to install Microsoft .NET Core 3.1 x86 from here:  https://dotnet.microsoft.com/download/dotnet-core/3.1.
+To create a self-contained Windows x86 release that does not require the .NET Desktop Runtime to be installed, publish with the `Windows-x86` profile in Visual Studio, or run `dotnet publish TravelersScreenSaver\TravelersScreenSaver.csproj -c Release -p:PublishProfile=Windows-x86`. Distribute the contents of `TravelersScreenSaver\bin\Release\net10.0-windows\win-x86\publish` together as `Travelers.zip`.
 
 To install this screensaver:
 
