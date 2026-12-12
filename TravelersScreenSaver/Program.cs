@@ -57,65 +57,32 @@ namespace Travelers
             {
                 System.IO.Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
 
-                // Check if this is a child process assigned to a specific monitor index
-                int? assignedMonitorIndex = null;
+                var screens = System.Windows.Forms.Screen.AllScreens;
+                var useMultipleMonitors = AppSettings.GetBooleanSetting(AppSettings.UseMultipleMonitorsSetting)
+                                          && screens.Length > 1;
+                System.Windows.Forms.Screen[] screensToUse;
 
-                foreach (var arg in args)
+                if (useMultipleMonitors)
                 {
-                    if (arg.Trim().ToLower().StartsWith("/monitor:"))
+                    screensToUse = screens;
+                }
+                else
+                {
+                    var monitorSetting = AppSettings.GetIntSetting(AppSettings.MonitorSetting);
+                    var selectedScreen = System.Windows.Forms.Screen.PrimaryScreen;
+                    if (monitorSetting > 0 && monitorSetting - 1 < screens.Length)
                     {
-                        if (int.TryParse(arg.Substring(9), out int idx))
-                        {
-                            assignedMonitorIndex = idx;
-                        }
+                        selectedScreen = screens[monitorSetting - 1];
                     }
+
+                    screensToUse = new[] { selectedScreen };
                 }
 
-                bool useMultipleMonitors = AppSettings.GetBooleanSetting(AppSettings.UseMultipleMonitorsSetting)
-                                           && System.Windows.Forms.Screen.AllScreens.Length > 1;
-
-                // If multi-monitor is enabled and we haven't assigned a monitor yet, act as coordinator
-                if (useMultipleMonitors && assignedMonitorIndex == null)
+                System.Windows.Forms.Application.EnableVisualStyles();
+                System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+                using (var context = new ScreenSaverApplicationContext(screensToUse))
                 {
-                    var childProcesses = new System.Collections.Generic.List<Process>();
-                    string exePath = Process.GetCurrentProcess().MainModule.FileName;
-
-                    for (int i = 0; i < System.Windows.Forms.Screen.AllScreens.Length; i++)
-                    {
-                        var startInfo = new ProcessStartInfo(exePath, $"/s /monitor:{i}")
-                        {
-                            UseShellExecute = false
-                        };
-                        childProcesses.Add(Process.Start(startInfo));
-                    }
-
-                    // Wait until ANY monitor detects mouse/keyboard input and exits
-                    while (childProcesses.Count > 0)
-                    {
-                        foreach (var proc in childProcesses)
-                        {
-                            if (proc.HasExited)
-                            {
-                                // Kill all other monitor windows immediately so every screen wakes up together
-                                foreach (var other in childProcesses)
-                                {
-                                    if (!other.HasExited)
-                                    {
-                                        try { other.Kill(); } catch { }
-                                    }
-                                }
-                                return;
-                            }
-                        }
-                        System.Threading.Thread.Sleep(50);
-                    }
-                    return;
-                }
-
-                // Single-monitor mode OR assigned child monitor process
-                using (var game = new TravelersScreenSaver(assignedMonitorIndex))
-                {
-                    game.Run();
+                    System.Windows.Forms.Application.Run(context);
                 }
             }
         }
